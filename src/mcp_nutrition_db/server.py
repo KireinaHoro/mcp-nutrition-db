@@ -301,7 +301,8 @@ def create_server(
         name="nutrition_list_trainings",
         description=(
             "List training sessions with available Garmin distance, HR, power and other metrics "
-            "in garmin_activity. Reported burn is per-activity ACTIVE calories, excluding "
+            "in garmin_activity. Filter by garmin_activity_type (e.g. walking). "
+            "Reported burn is per-activity ACTIVE calories, excluding "
             "resting calories; credited burn applies confidence once. For today, use "
             '{"type":"relative_day","day":"today"}; resolved boundaries are returned.'
         ),
@@ -310,13 +311,17 @@ def create_server(
     def nutrition_list_trainings(
         window: QueryWindow,
         ctx: MCPContext,
+        garmin_activity_type: str | None = None,
         cursor: str | None = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 50,
     ) -> dict[str, Any]:
         with tool_call("nutrition_list_trainings", ctx):
             return repository.list_trainings(
                 ListTrainingsInput(
-                    window=window_with_default(window, default_timezone), cursor=cursor, limit=limit
+                    garmin_activity_type=garmin_activity_type,
+                    window=window_with_default(window, default_timezone),
+                    cursor=cursor,
+                    limit=limit,
                 )
             )
 

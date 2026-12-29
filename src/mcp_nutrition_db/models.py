@@ -353,6 +353,7 @@ class TrainingChanges(PatchModel):
 
 
 class ListTrainingsInput(StrictModel):
+    garmin_activity_type: str | None = Field(default=None, min_length=1, max_length=100)
     window: QueryWindow
     cursor: str | None = None
     limit: int = Field(default=50, ge=1, le=100)

@@ -579,3 +579,25 @@ def test_composition_per_reading(importer, repository):
     assert reading["composition"] == dict(
         body_fat_percent=18.2, body_water_percent=58, muscle_mass_kg=32, bone_mass_kg=3.1, bmi=23.4
     )
+
+
+def test_garmin_type_filter(importer, repository, tmp_path):
+    from mcp_nutrition_db.models import CalendarDayWindow, ListTrainingsInput
+
+    importer.provider.activity_records[0].update(hasPolyline=True, elapsedDuration=3820)
+    sync(importer)
+    approve_all(importer, tmp_path)
+    window = CalendarDayWindow(
+        type="calendar_day", date=date(2026, 8, 26), timezone="Europe/Zurich"
+    )
+
+    def matches(kind):
+        return repository.list_trainings(
+            ListTrainingsInput(window=window, garmin_activity_type=kind)
+        )["trainings"]
+
+    assert matches("walking") == []
+    details = matches("Cycling")[0]["garmin_activity"]
+    assert details["activity_type"] == "cycling"
+    assert details["has_polyline"]
+    assert details["metrics"]["elapsed_duration_seconds"] == 3820

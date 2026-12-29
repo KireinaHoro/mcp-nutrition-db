@@ -21,6 +21,7 @@ METRICS = {
     "averageSpeed": "average_speed_mps",
     "maxSpeed": "max_speed_mps",
     "movingDuration": "moving_duration_seconds",
+    "elapsedDuration": "elapsed_duration_seconds",
     "duration": "timer_duration_seconds",
 }
 
@@ -59,6 +60,11 @@ def add_garmin_details(connection: sqlite3.Connection, trainings: list[dict[str,
             }
             active = number(facts.get("active_mkcal"))
             indexed[row["training_id"]]["garmin_activity"] = {
+                "activity_type": (raw.get("activityType") or {}).get("typeKey")
+                if isinstance(raw.get("activityType"), dict)
+                else raw.get("activityType"),
+                "has_polyline": raw.get("hasPolyline"),
+                "trimmed": raw.get("trimmed"),
                 "activity_id": row["external_id"],
                 "fetched_at": row["fetched_at"],
                 "sync_status": row["status"],

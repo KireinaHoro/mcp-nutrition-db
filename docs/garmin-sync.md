@@ -111,6 +111,8 @@ notes, confidence and evidence. Local changes to source-owned facts cause confli
 source updates to remain pending. Deleted imports stay suppressed. Missing upstream
 records are flagged for review; they are never automatically deleted.
 
+Use `nutrition_list_trainings` with `garmin_activity_type` (for example, `walking`) to filter before pagination. Linked trainings expose the Garmin type, polyline and trim flags when known, and elapsed seconds alongside distance and moving time.
+
 ## Scheduling and health
 
 The optional timers run every 30 minutes with at most two minutes of jitter and a

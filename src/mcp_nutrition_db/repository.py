@@ -561,6 +561,15 @@ class NutritionRepository:
             "occurred_at_utc >= ?",
             "occurred_at_utc < ?",
         ]
+        if request.garmin_activity_type is not None:
+            clauses.append(
+                "training_id IN (SELECT e.training_id FROM external_records e "
+                "JOIN import_staging s USING(account_id,external_id) "
+                "WHERE e.suppressed=0 AND s.stream='activity' AND "
+                "coalesce(json_extract(s.facts_json,'$.raw.activityType.typeKey'),"
+                "json_extract(s.facts_json,'$.raw.activityType')) = ? COLLATE NOCASE)"
+            )
+            parameters.append(request.garmin_activity_type)
         if request.cursor is not None:
             cursor_time, cursor_id = self._decode_cursor(request.cursor)
             clauses.append("(occurred_at_utc < ? OR (occurred_at_utc = ? AND training_id < ?))")

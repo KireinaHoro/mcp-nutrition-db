@@ -45,6 +45,10 @@ def composition(raw: dict[str, Any]) -> dict[str, float]:
 
 ACTIVITY_FIELDS = (
     "listing_hash",
+    "hasPolyline",
+    "elapsedDuration",
+    "trimmed",
+    "lastUpdateDate",
     "activityId",
     "activityName",
     "startTimeGMT",
@@ -144,6 +148,11 @@ class GarminAdapter:
             **{k: v for k, v in detail.items() if k != "summaryDTO"},
         }
         metadata = detail.get("metadataDTO") or {}
+        if detail.get("activityTypeDTO"):
+            merged["activityType"] = detail["activityTypeDTO"]
+        for key in ("hasPolyline", "trimmed", "lastUpdateDate"):
+            if key in metadata:
+                merged[key] = metadata[key]
         sensors = metadata.get("sensors")
         if isinstance(sensors, list):
             merged["sensors"] = [
