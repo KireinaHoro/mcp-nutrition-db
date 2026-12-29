@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .garmin import GarminProvider, normalize, source_hash
+from .garmin import GarminAdapter, GarminProvider, normalize, source_hash
 from .models import LogTrainingInput, TrainingChanges
 from .repository import NutritionRepository
 from .serialization import canonical_json, new_id, parse_timestamp, timestamp
@@ -79,10 +79,10 @@ class GarminImporter:
             if end >= frontier:
                 frontier = end + timedelta(days=1)
         recent = max(earliest, today - timedelta(days=90 if weekly else 7))
-        intervals = [(recent, today)]
+        chunks = [(recent, today)]
+        intervals = []
         if frontier < recent:
             intervals.append((frontier, recent - timedelta(days=1)))
-        chunks = []
         for start, end in intervals:
             while start <= end:
                 stop = min(start + timedelta(days=6), end)
@@ -114,9 +114,22 @@ class GarminImporter:
                 ranges = self.ranges(stream, weekly=weekly)
             for lower, upper in ranges[:60]:
                 # All pages and detail requests finish outside a write transaction.
-                raw = (self.provider.weights if stream == "weight" else self.provider.activities)(
-                    lower - timedelta(days=1), upper + timedelta(days=1)
-                )
+                left, right = lower - timedelta(days=1), upper + timedelta(days=1)
+                if stream == "weight":
+                    raw = self.provider.weights(left, right)
+                elif isinstance(self.provider, GarminAdapter) and not (start or dry_run):
+                    with self.database.connection() as db:
+                        cache = {
+                            row["external_id"]: json.loads(row["facts_json"])["raw"]
+                            for row in db.execute(
+                                "SELECT external_id,facts_json FROM import_staging "
+                                "WHERE account_id=? AND stream='activity' AND status='imported'",
+                                (self.account_id,),
+                            )
+                        }
+                    raw = self.provider.activities(left, right, cache=cache)
+                else:
+                    raw = self.provider.activities(left, right)
                 records = [normalize(stream, value, validation) for value in raw]
                 time_key = "measured_at" if stream == "weight" else "occurred_at"
                 records = [
@@ -158,6 +171,8 @@ class GarminImporter:
                         "counts": counts,
                     }
                 )
+        if isinstance(self.provider, GarminAdapter):
+            report["requests"] = self.provider.requests.copy()
         return report
 
     def _stage(

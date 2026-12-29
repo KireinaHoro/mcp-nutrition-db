@@ -114,8 +114,8 @@ records are flagged for review; they are never automatically deleted.
 ## Scheduling and health
 
 The optional timers run every 30 minutes with at most two minutes of jitter and a
-weekly 90-day scan. Regular sync rereads seven days and resumes holes in older
-coverage in bounded seven-day chunks. A failed page or detail fetch cannot advance
+weekly 90-day scan. Regular sync lists today and the previous seven days together and resumes holes in older
+coverage in bounded seven-day chunks. Listings use 100-item pages until a short page. Unchanged imported summaries reuse cached details. Explicit date ranges and reconciliation verification fetch fresh details. Sync reports count adapter calls and cache hits, excluding client retries and authentication. A failed page or detail fetch cannot advance
 that chunk's coverage. A run processes at most 60 chunks per stream. Network reads
 finish before database writes. A private lock serializes sync and token refresh;
 the client bounds request timeouts and retries transient failures. Rate-limited

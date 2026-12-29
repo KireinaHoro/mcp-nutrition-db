@@ -19,6 +19,7 @@ class GarminProvider(Protocol):
 
 WEIGHT_FIELDS = ("samplePk", "date", "weight", "sourceType")
 ACTIVITY_FIELDS = (
+    "listing_hash",
     "activityId",
     "activityName",
     "startTimeGMT",
@@ -51,10 +52,12 @@ ACTIVITY_FIELDS = (
 
 class GarminAdapter:
     def __init__(self, api: Any, account_id: str) -> None:
+        self.requests = dict(weight=0, listing=0, detail=0, cache_hits=0)
         self.api = api
         self.account_id = account_id
 
     def weights(self, start: date, end: date) -> list[dict[str, Any]]:
+        self.requests["weight"] += 1
         response = self.api.get_weigh_ins(start.isoformat(), end.isoformat())
         if not isinstance(response, dict) or not isinstance(
             response.get("dailyWeightSummaries"), list
@@ -68,11 +71,14 @@ class GarminAdapter:
             records.extend({k: r[k] for k in WEIGHT_FIELDS if k in r} for r in values)
         return records
 
-    def activities(self, start: date, end: date) -> list[dict[str, Any]]:
+    def activities(
+        self, start: date, end: date, *, cache: dict[str, dict[str, Any]] | None = None
+    ) -> list[dict[str, Any]]:
         # Explicit pages: any malformed, repeated or incomplete fetch aborts the chunk.
         records: list[dict[str, Any]] = []
         seen: set[str] = set()
         for offset in range(0, 10_000, 100):
+            self.requests["listing"] += 1
             page = self.api.connectapi(
                 self.api.garmin_connect_activities,
                 params={
@@ -91,33 +97,59 @@ class GarminAdapter:
                 if identity in seen:
                     raise ValueError("repeated activity pagination; retry complete chunk")
                 seen.add(identity)
-                detail = self.api.get_activity(identity)
-                if permanent_id(detail.get("activityId")) != identity:
-                    raise ValueError("activity detail ID mismatch")
-                merged = {
-                    **summary,
-                    **detail.get("summaryDTO", {}),
-                    **{k: v for k, v in detail.items() if k != "summaryDTO"},
-                }
-                metadata = detail.get("metadataDTO") or {}
-                sensors = metadata.get("sensors")
-                if isinstance(sensors, list):
-                    merged["sensors"] = [
-                        {
-                            k: sensor[k]
-                            for k in ("manufacturer", "sourceType", "antplusDeviceType")
-                            if k in sensor
-                        }
-                        for sensor in sensors
-                        if isinstance(sensor, dict)
-                    ]
-                merged["isParent"] = bool(
-                    merged.get("isParent") or detail.get("isMultiSportParent")
-                )
-                if metadata.get("childIds"):
-                    merged["childIds"] = metadata["childIds"]
-                records.append({k: merged[k] for k in ACTIVITY_FIELDS if k in merged})
+                digest = source_hash({k: summary[k] for k in LISTING_FIELDS if k in summary})
+                prior = (cache or {}).get(identity)
+                if prior and prior.get("listing_hash") == digest:
+                    self.requests["cache_hits"] += 1
+                    records.append(prior)
+                else:
+                    records.append({**self.detail(identity, summary), "listing_hash": digest})
+            if len(page) < 100:
+                return records
         raise ValueError("activity pagination limit exceeded")
+
+    def detail(self, identity: str, summary: dict[str, Any]) -> dict[str, Any]:
+        self.requests["detail"] += 1
+        detail = self.api.get_activity(identity)
+        if permanent_id(detail.get("activityId")) != identity:
+            raise ValueError("activity detail ID mismatch")
+        merged = {
+            **summary,
+            **detail.get("summaryDTO", {}),
+            **{k: v for k, v in detail.items() if k != "summaryDTO"},
+        }
+        metadata = detail.get("metadataDTO") or {}
+        sensors = metadata.get("sensors")
+        if isinstance(sensors, list):
+            merged["sensors"] = [
+                {
+                    k: sensor[k]
+                    for k in ("manufacturer", "sourceType", "antplusDeviceType")
+                    if k in sensor
+                }
+                for sensor in sensors
+                if isinstance(sensor, dict)
+            ]
+        merged["isParent"] = bool(merged.get("isParent") or detail.get("isMultiSportParent"))
+        if metadata.get("childIds"):
+            merged["childIds"] = metadata["childIds"]
+        return {k: merged[k] for k in ACTIVITY_FIELDS if k in merged}
+
+
+LISTING_FIELDS = (
+    *ACTIVITY_FIELDS,
+    "elapsedDuration",
+    "endTimeGMT",
+    "beginTimestamp",
+    "startLatitude",
+    "startLongitude",
+    "endLatitude",
+    "endLongitude",
+    "hasPolyline",
+    "lapCount",
+    "splitSummaries",
+    "activityUUID",
+)
 
 
 def permanent_id(value: Any) -> str:

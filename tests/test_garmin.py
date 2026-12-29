@@ -193,10 +193,10 @@ def test_pagination_failure_and_disconnect_hint(importer, repository, clock):
         garmin_connect_activities = "/activities"
 
         def connectapi(self, *args, **kwargs):
-            return [ACTIVITY]
+            return [dict(ACTIVITY, activityId=i) for i in range(1, 101)]
 
         def get_activity(self, identity):
-            return ACTIVITY
+            return dict(ACTIVITY, activityId=identity)
 
     with pytest.raises(ValueError, match="repeated"):
         GarminAdapter(Broken(), "123").activities(date(2026, 8, 1), date(2026, 8, 31))
@@ -533,3 +533,26 @@ def test_optional_garmin_metrics_are_filtered_and_adapter_retains_details():
     assert raw["normalizedPower"] == 195
     assert "startLatitude" not in raw
     assert normalize("activity", raw, VALIDATION)["raw"]["averagePower"] == 180
+
+
+def test_listing_cache_and_short_page():
+    class API:
+        garmin_connect_activities = "/activities"
+        summary = ACTIVITY.copy()
+
+        def connectapi(self, path, params):
+            assert params["start"] == 0
+            return [self.summary]
+
+        def get_activity(self, identity):
+            return self.summary
+
+    api = API()
+    provider = GarminAdapter(api, "123")
+    day = date(2026, 8, 26)
+    cache = {"101": provider.activities(day, day)[0]}
+    assert provider.activities(day, day, cache=cache) == list(cache.values())
+    api.summary["distance"] = 1234
+    assert provider.activities(day, day, cache=cache)[0]["distance"] == 1234
+    assert provider.requests["detail"] == 2
+    assert provider.requests["cache_hits"] == 1

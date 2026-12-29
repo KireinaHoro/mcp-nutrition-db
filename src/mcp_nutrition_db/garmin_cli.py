@@ -231,6 +231,7 @@ def run(args: argparse.Namespace) -> int:
 
                     from .serialization import timestamp
 
+                    print("Garmin rate limited, backing off for one hour")
                     current["next_attempt_at"] = timestamp(repository.clock() + timedelta(hours=1))
                     private_write(state / "account.json", canonical_json(current))
                 failure = (
