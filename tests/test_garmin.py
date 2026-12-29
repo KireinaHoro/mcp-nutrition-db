@@ -601,3 +601,27 @@ def test_garmin_type_filter(importer, repository, tmp_path):
     assert details["activity_type"] == "cycling"
     assert details["has_polyline"]
     assert details["metrics"]["elapsed_duration_seconds"] == 3820
+
+
+GPX = b'<gpx xmlns="urn:gpx"><trk><trkseg><trkpt lat="0" lon="0"/></trkseg></trk></gpx>'
+
+
+def test_track_cache_and_invalidation(importer, repository, tmp_path):
+    from mcp_nutrition_db.gpx import backfill, encode_track
+
+    class Tracks(Provider):
+        def gpx(self, identity):
+            assert identity == "101"
+            return GPX
+
+    raw = importer.provider.activity_records[0]
+    raw.update(track_hash="first", hasPolyline=True)
+    sync(importer)
+    approve_all(importer, tmp_path)
+    assert backfill(repository.database, Tracks())["saved"] == 1
+    assert backfill(repository.database, Tracks())["saved"] == 0
+    raw.update(track_hash="second")
+    sync(importer)
+    assert not tables(repository, ["training_gpx"])["training_gpx"]
+    with pytest.raises(ValueError):
+        encode_track(b"<html/>")

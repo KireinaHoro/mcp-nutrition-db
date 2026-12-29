@@ -44,6 +44,7 @@ def composition(raw: dict[str, Any]) -> dict[str, float]:
 
 
 ACTIVITY_FIELDS = (
+    "track_hash",
     "listing_hash",
     "hasPolyline",
     "elapsedDuration",
@@ -81,7 +82,7 @@ ACTIVITY_FIELDS = (
 
 class GarminAdapter:
     def __init__(self, api: Any, account_id: str) -> None:
-        self.requests = dict(weight=0, listing=0, detail=0, cache_hits=0)
+        self.requests = dict(weight=0, listing=0, detail=0, cache_hits=0, gpx=0)
         self.api = api
         self.account_id = account_id
 
@@ -137,6 +138,12 @@ class GarminAdapter:
                 return records
         raise ValueError("activity pagination limit exceeded")
 
+    def gpx(self, identity: str) -> bytes:
+        self.requests["gpx"] += 1
+        return bytes(
+            self.api.download_activity(permanent_id(identity), self.api.ActivityDownloadFormat.GPX)
+        )
+
     def detail(self, identity: str, summary: dict[str, Any]) -> dict[str, Any]:
         self.requests["detail"] += 1
         detail = self.api.get_activity(identity)
@@ -167,9 +174,28 @@ class GarminAdapter:
         merged["isParent"] = bool(merged.get("isParent") or detail.get("isMultiSportParent"))
         if metadata.get("childIds"):
             merged["childIds"] = metadata["childIds"]
+        merged["track_hash"] = source_hash(
+            {k: merged.get(k, metadata.get(k)) for k in TRACK_FIELDS}
+        )
         return {k: merged[k] for k in ACTIVITY_FIELDS if k in merged}
 
 
+TRACK_FIELDS = (
+    "startTimeGMT",
+    "duration",
+    "elapsedDuration",
+    "movingDuration",
+    "distance",
+    "startLatitude",
+    "startLongitude",
+    "endLatitude",
+    "endLongitude",
+    "hasPolyline",
+    "trimmed",
+    "lapCount",
+    "elevationGain",
+    "elevationLoss",
+)
 LISTING_FIELDS = (
     *ACTIVITY_FIELDS,
     "elapsedDuration",

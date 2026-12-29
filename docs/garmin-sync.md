@@ -113,6 +113,10 @@ records are flagged for review; they are never automatically deleted.
 
 Use `nutrition_list_trainings` with `garmin_activity_type` (for example, `walking`) to filter before pagination. Linked trainings expose the Garmin type, polyline and trim flags when known, and elapsed seconds alongside distance and moving time.
 
+## GPS recordings
+
+Scheduled sync downloads at most two missing linked GPX tracks per run, newest first. Failed tracks retry after seven days. Changes to track timing, endpoints, distance or other track metrics invalidate cached data. Deleting a training removes its live track. The database and backups contain precise location history. Backups may retain earlier tracks until they expire.
+
 ## Scheduling and health
 
 The optional timers run every 30 minutes with at most two minutes of jitter and a
@@ -166,7 +170,7 @@ backup; reconciliation requires its own explicit backup destination. Preserve th
 outside Git. Verify goal and goal-audit snapshots before and after onboarding.
 
 Rollback starts by disabling both importer timers and services. Check schema
-compatibility before reverting code: an application that rejects schema 6 cannot
+compatibility before reverting code: an application that rejects schema 7 cannot
 open this database. Reverse applied data changes through ordinary audited corrections
 rather than restoring a backup over subsequent user entries. Preserve private
 reports, session state and backups. Do not publish account responses or production

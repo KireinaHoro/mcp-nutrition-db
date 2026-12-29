@@ -9,6 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .garmin import GarminAdapter, GarminProvider, normalize, source_hash
+from .gpx import backfill, invalidate
 from .models import LogTrainingInput, TrainingChanges
 from .repository import NutritionRepository
 from .serialization import canonical_json, new_id, parse_timestamp, timestamp
@@ -172,6 +173,8 @@ class GarminImporter:
                     }
                 )
         if isinstance(self.provider, GarminAdapter):
+            if not dry_run and not start:
+                report["gpx"] = backfill(self.database, self.provider)
             report["requests"] = self.provider.requests.copy()
         return report
 
@@ -193,6 +196,14 @@ class GarminImporter:
                 timestamp(self.database.clock()),
             ),
         )
+
+        if stream == "activity":
+            invalidate(
+                connection,
+                self.account_id,
+                facts["external_id"],
+                facts["raw"].get("track_hash") if status == "imported" else None,
+            )
 
     def _store(self, connection: sqlite3.Connection, stream: str, facts: dict[str, Any]) -> str:
         previous = connection.execute(
@@ -397,6 +408,8 @@ class GarminImporter:
                 and row["external_id"] not in seen
                 and row["status"] not in ("suppressed", "excluded")
             ):
+                if stream == "activity":
+                    invalidate(connection, self.account_id, row["external_id"], None)
                 # Fetches overlap both boundaries by one day before filtering to accounting dates.
                 connection.execute(
                     "UPDATE import_staging SET status='upstream_missing' "

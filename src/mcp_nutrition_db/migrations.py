@@ -337,7 +337,31 @@ CREATE TABLE weight_budget_reviews (
 );
 """
 
-MIGRATIONS = (MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6)
+MIGRATION_7 = """
+CREATE TABLE training_gpx (
+ training_id TEXT PRIMARY KEY REFERENCES trainings(training_id),
+ track_hash TEXT NOT NULL,
+ gpx_gzip BLOB,
+ original_size INTEGER,
+ sha256 TEXT,
+ fetched_at TEXT NOT NULL,
+ retry_at TEXT
+);
+CREATE TRIGGER remove_deleted_track AFTER UPDATE OF deleted_at ON trainings
+WHEN NEW.deleted_at IS NOT NULL BEGIN
+ DELETE FROM training_gpx WHERE training_id=NEW.training_id;
+END;
+"""
+
+MIGRATIONS = (
+    MIGRATION_1,
+    MIGRATION_2,
+    MIGRATION_3,
+    MIGRATION_4,
+    MIGRATION_5,
+    MIGRATION_6,
+    MIGRATION_7,
+)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
