@@ -42,10 +42,12 @@ def add_garmin_details(connection: sqlite3.Connection, trainings: list[dict[str,
         indexed = {t["training_id"]: t for t in trainings[offset : offset + 100]}
         placeholders = ",".join("?" for _ in indexed)
         rows = connection.execute(
-            "SELECT e.training_id,s.external_id,s.facts_json,s.status,s.fetched_at "
+            "SELECT e.training_id,s.external_id,s.facts_json,s.status,s.fetched_at, "
+            "g.sha256 AS gpx_sha256 "
             "FROM external_records e JOIN import_staging s "
             "ON s.account_id=e.account_id AND s.external_id=e.external_id "
             "AND s.stream='activity' "
+            "LEFT JOIN training_gpx g ON e.training_id=g.training_id "
             f"WHERE e.suppressed=0 AND e.training_id IN ({placeholders})",
             list(indexed),
         )
@@ -65,6 +67,7 @@ def add_garmin_details(connection: sqlite3.Connection, trainings: list[dict[str,
                 else raw.get("activityType"),
                 "has_polyline": raw.get("hasPolyline"),
                 "trimmed": raw.get("trimmed"),
+                "gpx_available": row["status"] == "imported" and row["gpx_sha256"] is not None,
                 "activity_id": row["external_id"],
                 "fetched_at": row["fetched_at"],
                 "sync_status": row["status"],

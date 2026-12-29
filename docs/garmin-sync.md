@@ -117,6 +117,8 @@ Use `nutrition_list_trainings` with `garmin_activity_type` (for example, `walkin
 
 Scheduled sync downloads at most two missing linked GPX tracks per run, newest first. Failed tracks retry after seven days. Changes to track timing, endpoints, distance or other track metrics invalidate cached data. Deleting a training removes its live track. The database and backups contain precise location history. Backups may retain earlier tracks until they expire.
 
+When `garmin_activity.gpx_available` is true, call `nutrition_export_training_gpx(training_id)`. Decode each `gzip_base64` chunk in code and append its bytes. Continue with `offset=next_offset` and the first response’s `sha256` until `next_offset` is null. Decompress once and verify the original GPX SHA-256 before saving. Offsets count compressed bytes. Restart if the digest changes. Export reads only SQLite.
+
 ## Scheduling and health
 
 The optional timers run every 30 minutes with at most two minutes of jitter and a

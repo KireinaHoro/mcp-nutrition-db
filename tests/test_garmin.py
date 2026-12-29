@@ -625,3 +625,34 @@ def test_track_cache_and_invalidation(importer, repository, tmp_path):
     assert not tables(repository, ["training_gpx"])["training_gpx"]
     with pytest.raises(ValueError):
         encode_track(b"<html/>")
+
+
+def test_export_roundtrip(importer, repository, tmp_path, monkeypatch):
+    import base64
+    import gzip
+    import hashlib
+
+    from mcp_nutrition_db import gpx
+
+    sync(importer)
+    identity = approve_all(importer, tmp_path)["changes"][0]["training_id"]
+    with repository.database.connection(write=True) as db:
+        gpx.save(db, identity, "hash", "now", gpx.encode_track(GPX))
+    assert repository.get_training(identity)["garmin_activity"]["gpx_available"]
+    monkeypatch.setattr(gpx, "CHUNK_BYTES", 11)
+    part = gpx.export_track(repository.database, identity)
+    buf = bytearray()
+    while True:
+        buf.extend(base64.b64decode(part["gzip_base64"]))
+        if part["next_offset"] is None:
+            break
+        part = gpx.export_track(repository.database, identity, part["next_offset"], part["sha256"])
+    path = tmp_path / part["filename"]
+    path.write_bytes(gzip.decompress(buf))
+    assert path.read_bytes() == GPX
+    assert hashlib.sha256(GPX).hexdigest() == part["sha256"]
+    with pytest.raises(ValueError, match="changed"):
+        gpx.export_track(repository.database, identity, 11, "obsolete")
+    repository.delete_training(identity, 1, "deleted")
+    with pytest.raises(ValueError, match="No cached"):
+        gpx.export_track(repository.database, identity)

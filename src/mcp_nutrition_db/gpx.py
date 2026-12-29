@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import gzip
 import hashlib
 import sqlite3
 from datetime import timedelta
+from typing import Any
 from xml.etree import ElementTree
 
 from .database import Database
@@ -98,3 +100,40 @@ def backfill(database: Database, provider: GarminAdapter) -> dict[str, int]:
             )
             counts["saved" if payload else "deferred"] += 1
     return counts
+
+
+CHUNK_BYTES = 12 * 1024
+
+
+def export_track(
+    database: Database, training_id: str, offset: int = 0, sha256: str | None = None
+) -> dict[str, Any]:
+    """Offsets index compressed bytes. Require a stable original digest across chunks."""
+    if offset < 0 or (offset and not sha256):
+        raise ValueError("Supply a nonnegative offset and the initial sha256 for continuation")
+    with database.connection() as db:
+        row = db.execute(
+            "SELECT e.external_id,g.sha256,g.original_size,g.fetched_at,"
+            "length(g.gpx_gzip) AS size,substr(g.gpx_gzip,?,?) AS chunk "
+            + LINKS
+            + " AND t.training_id=? AND g.gpx_gzip IS NOT NULL",
+            (offset + 1, CHUNK_BYTES, training_id),
+        ).fetchone()
+    if not row:
+        raise ValueError("No cached GPX for this training. Check GPS availability and sync status.")
+    if sha256 is not None and sha256 != row["sha256"]:
+        raise ValueError("GPX changed. Restart export from offset zero.")
+    if offset >= row["size"]:
+        raise ValueError("Offset outside GPX archive")
+    end = offset + len(row["chunk"])
+    return {
+        "training_id": training_id,
+        "filename": f"garmin-{row['external_id']}.gpx",
+        "sha256": row["sha256"],
+        "original_bytes": row["original_size"],
+        "compressed_bytes": row["size"],
+        "fetched_at": row["fetched_at"],
+        "offset": offset,
+        "next_offset": end if end < row["size"] else None,
+        "gzip_base64": base64.b64encode(row["chunk"]).decode("ascii"),
+    }
