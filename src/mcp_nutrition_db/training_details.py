@@ -47,7 +47,8 @@ def add_garmin_details(connection: sqlite3.Connection, trainings: list[dict[str,
             "FROM external_records e JOIN import_staging s "
             "ON s.account_id=e.account_id AND s.external_id=e.external_id "
             "AND s.stream='activity' "
-            "LEFT JOIN training_gpx g ON e.training_id=g.training_id "
+            "LEFT JOIN garmin_tracks g ON e.account_id=g.account_id "
+            "AND e.external_id=g.external_id "
             f"WHERE e.suppressed=0 AND e.training_id IN ({placeholders})",
             list(indexed),
         )

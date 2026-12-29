@@ -353,6 +353,40 @@ WHEN NEW.deleted_at IS NOT NULL BEGIN
 END;
 """
 
+MIGRATION_8 = """
+CREATE TABLE garmin_archive (
+ account_id TEXT NOT NULL REFERENCES garmin_accounts(account_id),
+ external_id TEXT NOT NULL,
+ occurred_at TEXT NOT NULL,
+ raw_json TEXT NOT NULL,
+ fetched_at TEXT NOT NULL,
+ PRIMARY KEY(account_id,external_id)
+);
+CREATE INDEX archive_time ON garmin_archive(occurred_at,external_id);
+INSERT INTO garmin_archive
+SELECT account_id,external_id,json_extract(facts_json,'$.occurred_at'),
+       json_extract(facts_json,'$.raw'),fetched_at
+FROM import_staging WHERE stream='activity'
+ AND json_extract(facts_json,'$.occurred_at') IS NOT NULL
+ AND external_id NOT LIKE 'unverified-%';
+CREATE TABLE garmin_tracks (
+ account_id TEXT NOT NULL,
+ external_id TEXT NOT NULL,
+ gpx_gzip BLOB NOT NULL,
+ original_size INTEGER NOT NULL,
+ sha256 TEXT NOT NULL,
+ fetched_at TEXT NOT NULL,
+ PRIMARY KEY(account_id,external_id),
+ FOREIGN KEY(account_id,external_id) REFERENCES garmin_archive(account_id,external_id)
+);
+INSERT INTO garmin_tracks
+SELECT e.account_id,e.external_id,g.gpx_gzip,g.original_size,g.sha256,g.fetched_at
+FROM training_gpx g JOIN external_records e USING(training_id)
+WHERE g.gpx_gzip IS NOT NULL;
+DROP TRIGGER remove_deleted_track;
+DROP TABLE training_gpx;
+"""
+
 MIGRATIONS = (
     MIGRATION_1,
     MIGRATION_2,
@@ -361,6 +395,7 @@ MIGRATIONS = (
     MIGRATION_5,
     MIGRATION_6,
     MIGRATION_7,
+    MIGRATION_8,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

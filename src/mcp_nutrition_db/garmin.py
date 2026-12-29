@@ -46,6 +46,7 @@ def composition(raw: dict[str, Any]) -> dict[str, float]:
 ACTIVITY_FIELDS = (
     "track_hash",
     "listing_hash",
+    "listing_track_hash",
     "hasPolyline",
     "elapsedDuration",
     "trimmed",
@@ -104,39 +105,37 @@ class GarminAdapter:
     def activities(
         self, start: date, end: date, *, cache: dict[str, dict[str, Any]] | None = None
     ) -> list[dict[str, Any]]:
-        # Explicit pages: any malformed, repeated or incomplete fetch aborts the chunk.
+        records = []
+        for summary in self.listings(start, end):
+            identity = permanent_id(summary["activityId"])
+            prior = (cache or {}).get(identity)
+            hashes = listing_hashes(summary)
+            if prior and prior.get("listing_hash") == hashes["listing_hash"]:
+                self.requests["cache_hits"] += 1
+                records.append({**prior, **hashes})
+            else:
+                records.append({**self.detail(identity, summary), **hashes})
+        return records
+
+    def listings(self, start: date | None = None, end: date | None = None) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for offset in range(0, 10_000, 100):
+        while True:
+            params: dict[str, Any] = {"start": len(records), "limit": 100}
+            if start and end:
+                params.update(startDate=start.isoformat(), endDate=end.isoformat())
             self.requests["listing"] += 1
-            page = self.api.connectapi(
-                self.api.garmin_connect_activities,
-                params={
-                    "startDate": start.isoformat(),
-                    "endDate": end.isoformat(),
-                    "start": offset,
-                    "limit": 100,
-                },
-            )
-            if not isinstance(page, list):
+            page = self.api.connectapi(self.api.garmin_connect_activities, params=params)
+            if not isinstance(page, list) or len(page) > 100:
                 raise ValueError("invalid activity page")
-            if not page:
-                return records
             for summary in page:
                 identity = permanent_id(summary.get("activityId"))
                 if identity in seen:
                     raise ValueError("repeated activity pagination; retry complete chunk")
                 seen.add(identity)
-                digest = source_hash({k: summary[k] for k in LISTING_FIELDS if k in summary})
-                prior = (cache or {}).get(identity)
-                if prior and prior.get("listing_hash") == digest:
-                    self.requests["cache_hits"] += 1
-                    records.append(prior)
-                else:
-                    records.append({**self.detail(identity, summary), "listing_hash": digest})
+                records.append(summary)
             if len(page) < 100:
                 return records
-        raise ValueError("activity pagination limit exceeded")
 
     def gpx(self, identity: str) -> bytes:
         self.requests["gpx"] += 1
@@ -210,6 +209,13 @@ LISTING_FIELDS = (
     "splitSummaries",
     "activityUUID",
 )
+
+
+def listing_hashes(summary: dict[str, Any]) -> dict[str, str]:
+    return {
+        "listing_hash": source_hash({k: summary[k] for k in LISTING_FIELDS if k in summary}),
+        "listing_track_hash": source_hash({k: summary.get(k) for k in TRACK_FIELDS}),
+    }
 
 
 def permanent_id(value: Any) -> str:

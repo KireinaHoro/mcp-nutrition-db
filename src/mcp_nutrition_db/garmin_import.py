@@ -8,8 +8,9 @@ from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .garmin import GarminAdapter, GarminProvider, normalize, source_hash
-from .gpx import backfill, invalidate
+from .garmin import GarminAdapter, GarminProvider, listing_hashes, normalize, source_hash
+from .garmin_archive import record
+from .gpx import download
 from .models import LogTrainingInput, TrainingChanges
 from .repository import NutritionRepository
 from .serialization import canonical_json, new_id, parse_timestamp, timestamp
@@ -91,6 +92,50 @@ class GarminImporter:
                 start = stop + timedelta(days=1)
         return chunks
 
+    def backfill(self) -> dict[str, Any]:
+        """Explicit full-account sweep. Never feed archived activities into accounting."""
+        if not isinstance(self.provider, GarminAdapter):
+            raise ValueError("A Garmin session is required")
+        provider = self.provider
+        validation = self.validation()
+        if not validation.get("weight_grams_epoch_ms"):
+            raise ValueError("Validate the Garmin weight mapping before backfill")
+        today = self.database.clock().astimezone(ZONE).date()
+        weights = provider.weights(date(1970, 1, 1), today + timedelta(days=1))
+        counts = {"weights": 0, "activities": 0, "saved": 0, "failed": 0}
+        with self.database.connection(write=True) as db:
+            for raw in weights:
+                facts = normalize("weight", raw, validation)
+                if self._store(db, "weight", facts) == "imported":
+                    counts["weights"] += 1
+        summaries = provider.listings()
+        if len(summaries) != provider.api.count_activities():
+            raise ValueError("Incomplete Garmin listing. Retry backfill.")
+        with self.database.connection(write=True) as db:
+            for summary in summaries:
+                facts = normalize("activity", {**summary, **listing_hashes(summary)}, validation)
+                if not facts.get("occurred_at") or "unverified_identity" in facts["issues"]:
+                    raise ValueError("Missing archive identity or activity time")
+                record(db, self.account_id, facts, timestamp(self.database.clock()))
+                counts["activities"] += 1
+            cached = {
+                row[0]
+                for row in db.execute(
+                    "SELECT external_id FROM garmin_tracks WHERE account_id=?", (self.account_id,)
+                )
+            }
+        for summary in summaries:
+            identity = str(summary["activityId"])
+            if not summary.get("hasPolyline") or identity in cached:
+                continue
+            try:
+                download(self.database, provider, identity)
+            except ValueError:
+                counts["failed"] += 1
+            else:
+                counts["saved"] += 1
+        return {**counts, "requests": provider.requests.copy()}
+
     def sync(
         self,
         *,
@@ -142,12 +187,17 @@ class GarminImporter:
                 ids = [r["external_id"] for r in records]
                 if len(set(ids)) != len(ids):
                     raise ValueError("duplicate external IDs in a complete chunk")
+                tracks = []
                 counts: dict[str, int] = {}
                 with self.database.connection(write=not dry_run) as connection:
                     for facts in records:
                         if dry_run:
                             status = "pending" if facts["issues"] else "validated"
                         else:
+                            if stream == "activity" and record(
+                                connection, self.account_id, facts, timestamp(self.database.clock())
+                            ):
+                                tracks.append(facts["external_id"])
                             status = self._store(connection, stream, facts)
                         counts[status] = counts.get(status, 0) + 1
                     if not dry_run:
@@ -164,6 +214,9 @@ class GarminImporter:
                                 timestamp(self.database.clock()),
                             ),
                         )
+                if isinstance(self.provider, GarminAdapter):
+                    for identity in tracks:
+                        download(self.database, self.provider, identity)
                 report["chunks"].append(
                     {
                         "stream": stream,
@@ -173,8 +226,6 @@ class GarminImporter:
                     }
                 )
         if isinstance(self.provider, GarminAdapter):
-            if not dry_run and not start:
-                report["gpx"] = backfill(self.database, self.provider)
             report["requests"] = self.provider.requests.copy()
         return report
 
@@ -196,14 +247,6 @@ class GarminImporter:
                 timestamp(self.database.clock()),
             ),
         )
-
-        if stream == "activity":
-            invalidate(
-                connection,
-                self.account_id,
-                facts["external_id"],
-                facts["raw"].get("track_hash") if status == "imported" else None,
-            )
 
     def _store(self, connection: sqlite3.Connection, stream: str, facts: dict[str, Any]) -> str:
         previous = connection.execute(
@@ -408,8 +451,6 @@ class GarminImporter:
                 and row["external_id"] not in seen
                 and row["status"] not in ("suppressed", "excluded")
             ):
-                if stream == "activity":
-                    invalidate(connection, self.account_id, row["external_id"], None)
                 # Fetches overlap both boundaries by one day before filtering to accounting dates.
                 connection.execute(
                     "UPDATE import_staging SET status='upstream_missing' "

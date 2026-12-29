@@ -606,25 +606,84 @@ def test_garmin_type_filter(importer, repository, tmp_path):
 GPX = b'<gpx xmlns="urn:gpx"><trk><trkseg><trkpt lat="0" lon="0"/></trkseg></trk></gpx>'
 
 
-def test_track_cache_and_invalidation(importer, repository, tmp_path):
-    from mcp_nutrition_db.gpx import backfill, encode_track
+class ArchiveAPI:
+    garmin_connect_activities = "/activities"
 
-    class Tracks(Provider):
-        def gpx(self, identity):
-            assert identity == "101"
-            return GPX
+    class ActivityDownloadFormat:
+        GPX = "gpx"
 
-    raw = importer.provider.activity_records[0]
-    raw.update(track_hash="first", hasPolyline=True)
+    def __init__(self):
+        self.rows = [
+            dict(ACTIVITY, hasPolyline=True),
+            dict(ACTIVITY, activityId=102, startTimeGMT="2024-01-02 12:00:00", hasPolyline=True),
+            dict(ACTIVITY, activityId=103, hasPolyline=False),
+        ]
+        self.downloads = []
+
+    def count_activities(self):
+        return len(self.rows)
+
+    def connectapi(self, path, params):
+        return self.rows[params["start"] : params["start"] + params["limit"]]
+
+    def get_activity(self, identity):
+        return next(r for r in self.rows if str(r["activityId"]) == identity)
+
+    def get_weigh_ins(self, start, end):
+        return {"dailyWeightSummaries": [{"allWeightMetrics": [dict(WEIGHT, bodyFat=21)]}]}
+
+    def download_activity(self, identity, fmt):
+        self.downloads.append(identity)
+        return GPX
+
+
+def test_manual_archive_is_independent(importer, repository, tmp_path):
+    from mcp_nutrition_db.garmin_archive import list_activities
+    from mcp_nutrition_db.gpx import encode_track, export_track
+
     sync(importer)
-    approve_all(importer, tmp_path)
-    assert backfill(repository.database, Tracks())["saved"] == 1
-    assert backfill(repository.database, Tracks())["saved"] == 0
-    raw.update(track_hash="second")
-    sync(importer)
-    assert not tables(repository, ["training_gpx"])["training_gpx"]
+    report = importer.report()
+    report["activities"][0]["action"] = "exclude"
+    plan = prepare(importer, report)
+    apply(importer, plan["plan_id"], approved=True, backup=tmp_path / "exclude.sqlite3")
+    before = tables(
+        repository, ["trainings", "training_revisions", "external_records", "daily_goals"]
+    )
+    api = ArchiveAPI()
+    importer.provider = GarminAdapter(api, "123")
+    assert importer.backfill()["saved"] == 2
+    assert importer.backfill()["saved"] == 0
+    assert api.downloads == ["101", "102"]
+    assert tables(repository, before) == before
+    db = repository.database
+    assert BodyRepository(db).latest()["measurement"]["composition"]["body_fat_percent"] == 21
+    page = list_activities(db, activity_type="cycling", limit=2)
+    assert len(page["activities"]) == 2
+    assert list_activities(db, cursor=page["next_cursor"])["activities"][0]["activity_id"] == "102"
+    assert all(t["training_id"] is None for t in page["activities"])
+    assert export_track(db, activity_id="101")["gzip_base64"]
+    with pytest.raises(ValueError, match="exactly one"):
+        export_track(db, "wrong", activity_id="101")
     with pytest.raises(ValueError):
         encode_track(b"<html/>")
+
+
+def test_sync_only_downloads_new_and_changed_tracks(importer, repository):
+    api = ArchiveAPI()
+    api.rows = api.rows[:1]
+    importer.provider = GarminAdapter(api, "123")
+    importer.sync()
+    assert api.downloads == ["101"]
+    with repository.database.connection(write=True) as db:
+        db.execute("DELETE FROM garmin_tracks")
+    importer.sync()
+    assert api.downloads == ["101"]
+    api.rows[0]["distance"] = 1000
+    importer.sync()
+    assert api.downloads == ["101", "101"]
+    api.rows[0]["hasPolyline"] = False
+    importer.sync()
+    assert not tables(repository, ["garmin_tracks"])["garmin_tracks"]
 
 
 def test_export_roundtrip(importer, repository, tmp_path, monkeypatch):
@@ -637,7 +696,7 @@ def test_export_roundtrip(importer, repository, tmp_path, monkeypatch):
     sync(importer)
     identity = approve_all(importer, tmp_path)["changes"][0]["training_id"]
     with repository.database.connection(write=True) as db:
-        gpx.save(db, identity, "hash", "now", gpx.encode_track(GPX))
+        gpx.save(db, "123", "101", "now", gpx.encode_track(GPX))
     assert repository.get_training(identity)["garmin_activity"]["gpx_available"]
     monkeypatch.setattr(gpx, "CHUNK_BYTES", 11)
     part = gpx.export_track(repository.database, identity)
@@ -699,3 +758,28 @@ def test_explicit_crop_refresh(importer, repository, tmp_path, clock):
     assert conflict["status"] == "local_override_conflict"
     assert conflict["after"]["reported_burn_kcal"] == 330
     assert not conflict["gpx_available"]
+
+
+def test_archive_migration_keeps_linked_gpx(tmp_path, clock, monkeypatch):
+    from mcp_nutrition_db import migrations
+    from mcp_nutrition_db.gpx import encode_track, export_track
+    from mcp_nutrition_db.repository import NutritionRepository
+
+    path = tmp_path / "migration.sqlite3"
+    with monkeypatch.context() as patch:
+        patch.setattr(migrations, "MIGRATIONS", migrations.MIGRATIONS[:7])
+        repo = NutritionRepository(path, clock=clock)
+        importer = GarminImporter(repo, Provider())
+        importer.register()
+        importer.validate(VALIDATION)
+        facts = normalize("activity", ACTIVITY, VALIDATION)
+        with repo.database.connection(write=True) as db:
+            importer._stage(db, "activity", facts, "imported")
+            training = importer._apply(db, facts, None)
+            db.execute(
+                "INSERT INTO training_gpx VALUES(?,?,?,?,?,?,NULL)",
+                (training["training_id"], "track", *encode_track(GPX), "now"),
+            )
+    repo = NutritionRepository(path, clock=clock)
+    assert export_track(repo.database, activity_id="101")["sha256"] == encode_track(GPX)[2]
+    assert export_track(repo.database, training["training_id"])["activity_id"] == "101"

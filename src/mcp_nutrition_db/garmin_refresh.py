@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .garmin import GarminAdapter, normalize
+from .garmin_archive import record
 from .garmin_auth import private_write, record_auth_failure, resume, seed_session, session_lock
 from .garmin_import import GarminImporter
 from .gpx import encode_track, save
@@ -55,11 +56,15 @@ def refresh_one(
         if linked(db, training_id, provider.account_id) != identity:
             raise ValueError("Garmin link changed during refresh")
         before = repository._get_training(db, training_id)
+        record(db, provider.account_id, facts, timestamp(repository.clock()))
         status = importer._store(db, "activity", facts)
-        if status == "imported" and payload:
-            save(db, training_id, raw["track_hash"], timestamp(repository.clock()), payload)
+        if payload:
+            save(db, provider.account_id, identity, timestamp(repository.clock()), payload)
         else:
-            db.execute("DELETE FROM training_gpx WHERE training_id=?", (training_id,))
+            db.execute(
+                "DELETE FROM garmin_tracks WHERE account_id=? AND external_id=?",
+                (provider.account_id, identity),
+            )
         after = repository._get_training(db, training_id)
         return {
             "training_id": training_id,

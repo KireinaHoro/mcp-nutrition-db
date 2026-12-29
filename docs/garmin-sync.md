@@ -113,11 +113,30 @@ records are flagged for review; they are never automatically deleted.
 
 Use `nutrition_list_trainings` with `garmin_activity_type` (for example, `walking`) to filter before pagination. Linked trainings expose the Garmin type, polyline and trim flags when known, and elapsed seconds alongside distance and moving time.
 
-## GPS recordings
+## Recording archive and manual backfill
 
-Scheduled sync downloads at most two missing linked GPX tracks per run, newest first. Failed tracks retry after seven days. Changes to track timing, endpoints, distance or other track metrics invalidate cached data. Deleting a training removes its live track. The database and backups contain precise location history. Backups may retain earlier tracks until they expire.
+Use `nutrition_list_garmin_activities` for the complete recording inventory. Filter
+by `activity_type` (such as `walking`) and optional timezone-aware `start` (inclusive)
+and `end` (exclusive). Follow `next_cursor` with the same filters. Each recording
+has a Garmin `activity_id` and may have a linked `training_id`. Only the training
+ledger determines calorie credit. Excluding or deleting a training does not
+erase the independently archived recording. The database and backups contain
+precise location history.
 
-When `garmin_activity.gpx_available` is true, call `nutrition_export_training_gpx(training_id)`. Decode each `gzip_base64` chunk in code and append its bytes. Continue with `offset=next_offset` and the first response’s `sha256` until `next_offset` is null. Decompress once and verify the original GPX SHA-256 before saving. Offsets count compressed bytes. Restart if the digest changes. Export reads only SQLite.
+Run the operator command above with `backfill` to import all available weigh-ins,
+read the complete activity listing and download missing GPX tracks sequentially.
+This command requires the validated weight mapping. It never creates or revises
+trainings or changes reconciliation decisions. Each GPX is committed separately.
+After interruption or a rate limit, rerun the command once backoff expires.
+Scheduled sync downloads newly recorded or changed tracks only. It does not scan
+the archive for missing files.
+
+When `gpx_available` is true, call `nutrition_export_training_gpx` with exactly one
+of `activity_id` or `training_id`. Decode each `gzip_base64` chunk and append its
+bytes. Continue with `offset=next_offset` and the first response’s `sha256` until
+`next_offset` is null. Decompress once and verify the original GPX SHA-256 before
+saving. Offsets count compressed bytes. Restart if the digest changes.
+Export reads only SQLite.
 
 Only on explicit user request, `nutrition_refresh_training_from_garmin(training_id)` fetches current details and the applicable GPX directly by linked Garmin ID, regardless of age or listing fingerprints. It returns before and after accounting, sync status and track availability. Conflicts remain pending. The service uses `MCP_NUTRITION_GARMIN_STATE` (set by the Nix module) to share the importer’s session, lock and retry backoff.
 
@@ -143,7 +162,7 @@ There are no outbound notifications.
 ## Conversational review
 
 Read `nutrition_get_body_weight` or paginated `nutrition_list_body_measurements` for
-kilograms, measurement time, source and age. Each reading includes a `composition` object with available body fat and water percentages, muscle and bone mass in kilograms, BMI, physique and visceral fat ratings and metabolic age in years. Missing or invalid metrics are omitted. Regular and weekly sync populate recent and 90-day history respectively. Use date-range sync for older measurements. Composition does not change energy calculations. Multiple same-day readings remain
+kilograms, measurement time, source and age. Each reading includes a `composition` object with available body fat and water percentages, muscle and bone mass in kilograms, BMI, physique and visceral fat ratings and metabolic age in years. Missing or invalid metrics are omitted. Regular and weekly sync populate recent and 90-day history respectively. Use manual backfill for all older measurements. Composition does not change energy calculations. Multiple same-day readings remain
 separate. A successful sync does not make an old reading newer. More than seven
 days without a measurement is stale for reminder wording.
 
@@ -174,7 +193,7 @@ backup; reconciliation requires its own explicit backup destination. Preserve th
 outside Git. Verify goal and goal-audit snapshots before and after onboarding.
 
 Rollback starts by disabling both importer timers and services. Check schema
-compatibility before reverting code: an application that rejects schema 7 cannot
+compatibility before reverting code: an application that rejects schema 8 cannot
 open this database. Reverse applied data changes through ordinary audited corrections
 rather than restoring a backup over subsequent user entries. Preserve private
 reports, session state and backups. Do not publish account responses or production

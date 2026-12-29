@@ -37,6 +37,7 @@ def add_parser(subparsers: Any) -> None:
     command = commands.add_parser("login")
     command.add_argument("--output", required=True, type=Path)
     commands.add_parser("status")
+    commands.add_parser("backfill", help="Archive all Garmin listings, GPX and weigh-ins")
     commands.add_parser(
         "validate", help="interactively attest account fields after inspecting a dry run"
     )
@@ -91,7 +92,7 @@ def run(args: argparse.Namespace) -> int:
             importer.register()
         api = None
         try:
-            if args.garmin_command in ("sync", "validate") or (
+            if args.garmin_command in ("sync", "validate", "backfill") or (
                 args.garmin_command == "reconcile" and args.apply_plan
             ):
                 api = resume(state, metadata)
@@ -102,7 +103,9 @@ def run(args: argparse.Namespace) -> int:
                             "UPDATE garmin_accounts SET auth_state='ready' WHERE account_id=?",
                             (metadata["account_id"],),
                         )
-            if args.garmin_command == "sync":
+            if args.garmin_command == "backfill":
+                print(canonical_json(importer.backfill()))
+            elif args.garmin_command == "sync":
                 result = importer.sync(
                     start=args.start, end=args.end, dry_run=args.dry_run, weekly=args.weekly
                 )
@@ -222,7 +225,9 @@ def run(args: argparse.Namespace) -> int:
                 private_write(state / "account.json", canonical_json(metadata))
         except Exception as error:
             # Do not persist provider messages, URLs, account data, or response bodies.
-            if args.garmin_command in ("sync", "validate") and not getattr(args, "dry_run", False):
+            if args.garmin_command in ("sync", "validate", "backfill") and not getattr(
+                args, "dry_run", False
+            ):
                 current = json.loads((state / "account.json").read_text())
                 if "Authentication" in type(error).__name__:
                     record_auth_failure(state, current)
