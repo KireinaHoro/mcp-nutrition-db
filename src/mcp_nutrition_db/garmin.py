@@ -17,7 +17,32 @@ class GarminProvider(Protocol):
     def activities(self, start: date, end: date) -> list[dict[str, Any]]: ...
 
 
-WEIGHT_FIELDS = ("samplePk", "date", "weight", "sourceType")
+COMPOSITION = {
+    "bodyFat": ("body_fat_percent", 1, 100),
+    "bodyWater": ("body_water_percent", 1, 100),
+    "muscleMass": ("muscle_mass_kg", 1000, 1000),
+    "boneMass": ("bone_mass_kg", 1000, 1000),
+    "bmi": ("bmi", 1, 300),
+    "physiqueRating": ("physique_rating", 1, 100),
+    "visceralFat": ("visceral_fat_rating", 1, 100),
+    "metabolicAge": ("metabolic_age_years", 1, 150),
+}
+WEIGHT_FIELDS = ("samplePk", "date", "weight", "sourceType", *COMPOSITION)
+
+
+def composition(raw: dict[str, Any]) -> dict[str, float]:
+    result = {}
+    for key, (name, divisor, bound) in COMPOSITION.items():
+        value = raw.get(key)
+        if (
+            isinstance(value, (float, int))
+            and not isinstance(value, bool)
+            and 0 < value <= bound * divisor
+        ):
+            result[name] = value / divisor
+    return result
+
+
 ACTIVITY_FIELDS = (
     "listing_hash",
     "activityId",

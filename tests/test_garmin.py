@@ -556,3 +556,26 @@ def test_listing_cache_and_short_page():
     assert provider.activities(day, day, cache=cache)[0]["distance"] == 1234
     assert provider.requests["detail"] == 2
     assert provider.requests["cache_hits"] == 1
+
+
+def test_composition_per_reading(importer, repository):
+    body = BodyRepository(repository.database)
+    sync(importer)
+    assert body.latest()["measurement"]["composition"] == {}
+    importer.provider.weight_records[0].update(
+        bodyFat=18.2,
+        bodyWater=58,
+        muscleMass=32000,
+        boneMass=3100,
+        bmi=23.4,
+        physiqueRating=None,
+        metabolicAge=-1,
+        visceralFat=True,
+    )
+    sync(importer)
+    sync(importer)
+    reading = body.list_measurements()["measurements"][0]
+    assert reading["revision"] == 2
+    assert reading["composition"] == dict(
+        body_fat_percent=18.2, body_water_percent=58, muscle_mass_kg=32, bone_mass_kg=3.1, bmi=23.4
+    )

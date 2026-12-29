@@ -133,7 +133,7 @@ There are no outbound notifications.
 ## Conversational review
 
 Read `nutrition_get_body_weight` or paginated `nutrition_list_body_measurements` for
-kilograms, measurement time, source and age. Multiple same-day readings remain
+kilograms, measurement time, source and age. Each reading includes a `composition` object with available body fat and water percentages, muscle and bone mass in kilograms, BMI, physique and visceral fat ratings and metabolic age in years. Missing or invalid metrics are omitted. Regular and weekly sync populate recent and 90-day history respectively. Use date-range sync for older measurements. Composition does not change energy calculations. Multiple same-day readings remain
 separate. A successful sync does not make an old reading newer. More than seven
 days without a measurement is stale for reminder wording.
 

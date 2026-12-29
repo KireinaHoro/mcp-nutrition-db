@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .database import Database
+from .garmin import composition
 from .serialization import parse_timestamp, timestamp
 
 
@@ -112,6 +113,7 @@ class BodyRepository:
             {
                 "measurement_id": r["measurement_id"],
                 "measured_at": r["measured_at"],
+                "composition": composition(json.loads(r["facts_json"]).get("raw", {})),
                 "weight_kg": r["weight_grams"] / 1000,
                 "source": r["source"],
                 "revision": r["revision"],

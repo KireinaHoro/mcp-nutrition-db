@@ -43,7 +43,7 @@ def register_weight_tools(
     def nutrition_get_body_weight(
         ctx: MCPContext[Any, Any], as_of: datetime | None = None
     ) -> dict[str, Any]:
-        """Newest valid measurement by time, age and sync freshness. Does not change goals."""
+        """Newest weight, available body composition, age and sync freshness."""
         with tool_call("nutrition_get_body_weight", ctx):
             return {**body.latest(as_of), "weight_budget_review": reviews.status(timezone)}
 
@@ -55,7 +55,7 @@ def register_weight_tools(
         cursor: str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        """Paginated weight history in kilograms; preserves separate same-day readings."""
+        """Weight (kg) and available body composition per weigh-in, including same-day readings."""
         with tool_call("nutrition_list_body_measurements", ctx):
             return body.list_measurements(start=start, end=end, cursor=cursor, limit=limit)
 
