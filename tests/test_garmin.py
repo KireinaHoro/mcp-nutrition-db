@@ -656,3 +656,46 @@ def test_export_roundtrip(importer, repository, tmp_path, monkeypatch):
     repository.delete_training(identity, 1, "deleted")
     with pytest.raises(ValueError, match="No cached"):
         gpx.export_track(repository.database, identity)
+
+
+def test_explicit_crop_refresh(importer, repository, tmp_path, clock):
+    from mcp_nutrition_db.garmin_refresh import refresh_one
+
+    sync(importer)
+    identity = approve_all(importer, tmp_path)["changes"][0]["training_id"]
+    clock.value += timedelta(days=120)
+
+    class API:
+        class ActivityDownloadFormat:
+            GPX = "gpx"
+
+        def get_activity(self, activity):
+            assert activity == "101"
+            return {
+                "activityId": 101,
+                "activityTypeDTO": ACTIVITY["activityType"],
+                "summaryDTO": dict(ACTIVITY, calories=500, movingDuration=2400),
+                "metadataDTO": {"trimmed": True, "hasPolyline": True},
+            }
+
+        def download_activity(self, activity, fmt):
+            assert activity == "101" and fmt == "gpx"
+            return GPX
+
+    adapter = GarminAdapter(API(), "123")
+    result = refresh_one(repository, adapter, identity)
+    assert result["before"]["reported_burn_kcal"] == 600
+    assert result["after"]["reported_burn_kcal"] == 400
+    assert result["after"]["duration_minutes"] == 40
+    assert result["gpx_available"]
+    assert repository.get_training(identity)["garmin_activity"]["trimmed"]
+    assert adapter.requests["listing"] == 0
+    with pytest.raises(ValueError, match="linked"):
+        refresh_one(repository, GarminAdapter(API(), "another"), identity)
+    repository.update_training(identity, 2, "correct", TrainingChanges(reported_burn_kcal=330))
+    api = API()
+    api.get_activity = lambda activity: dict(ACTIVITY, calories=600, hasPolyline=False)
+    conflict = refresh_one(repository, GarminAdapter(api, "123"), identity)
+    assert conflict["status"] == "local_override_conflict"
+    assert conflict["after"]["reported_burn_kcal"] == 330
+    assert not conflict["gpx_available"]

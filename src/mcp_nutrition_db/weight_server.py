@@ -8,6 +8,7 @@ from typing import Any, Literal
 from mcp.server.mcpserver import MCPServer
 
 from .body import BodyRepository
+from .garmin_refresh import refresh_training
 from .gpx import export_track
 from .repository import NutritionRepository
 from .tool_support import MUTATING, READ_ONLY, MCPContext, tool_call
@@ -39,6 +40,16 @@ def register_weight_tools(
 ) -> None:
     body = BodyRepository(repository.database)
     reviews = WeightReviewRepository(repository)
+
+    @server.tool(annotations=MUTATING.model_copy(update={"open_world_hint": True}))
+    def nutrition_refresh_training_from_garmin(
+        ctx: MCPContext[Any, Any], training_id: str
+    ) -> dict[str, Any]:
+        """Only on explicit user request, re-fetch one linked Garmin workout and GPS track
+        by training_id, including old crops. Can revise historical calories. Report changes
+        and pending conflicts. Do not use for routine reads or automatic retries."""
+        with tool_call("nutrition_refresh_training_from_garmin", ctx):
+            return refresh_training(repository, training_id)
 
     @server.tool(annotations=READ_ONLY)
     def nutrition_export_training_gpx(

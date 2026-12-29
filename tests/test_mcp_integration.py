@@ -44,7 +44,7 @@ def test_stdio_mcp_initialize_list_and_call(tmp_path: Path) -> None:
             assert "durable nutrition record" in (initialized.instructions or "")
 
             tools = await session.list_tools()
-            assert len(tools.tools) == 36
+            assert len(tools.tools) == 37
             descriptions = {tool.name: tool.description for tool in tools.tools}
             assert "ACTIVE" in descriptions["nutrition_get_training"]
             assert "garmin_activity" in descriptions["nutrition_list_trainings"]

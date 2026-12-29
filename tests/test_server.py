@@ -27,6 +27,7 @@ def test_server_advertises_inventory_tools_with_safe_annotations(
         "nutrition_list_body_measurements",
         "nutrition_get_sync_status",
         "nutrition_export_training_gpx",
+        "nutrition_refresh_training_from_garmin",
         "nutrition_get_weight_budget_review",
         "nutrition_propose_weight_budget_review",
         "nutrition_complete_weight_budget_review",

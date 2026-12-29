@@ -119,6 +119,8 @@ Scheduled sync downloads at most two missing linked GPX tracks per run, newest f
 
 When `garmin_activity.gpx_available` is true, call `nutrition_export_training_gpx(training_id)`. Decode each `gzip_base64` chunk in code and append its bytes. Continue with `offset=next_offset` and the first response’s `sha256` until `next_offset` is null. Decompress once and verify the original GPX SHA-256 before saving. Offsets count compressed bytes. Restart if the digest changes. Export reads only SQLite.
 
+Only on explicit user request, `nutrition_refresh_training_from_garmin(training_id)` fetches current details and the applicable GPX directly by linked Garmin ID, regardless of age or listing fingerprints. It returns before and after accounting, sync status and track availability. Conflicts remain pending. The service uses `MCP_NUTRITION_GARMIN_STATE` (set by the Nix module) to share the importer’s session, lock and retry backoff.
+
 ## Scheduling and health
 
 The optional timers run every 30 minutes with at most two minutes of jitter and a

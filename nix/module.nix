@@ -139,6 +139,7 @@ in
       after = [ "network.target" ];
 
       environment.MCP_NUTRITION_USDA_DATABASE = toString cfg.usdaDatabase;
+      environment.MCP_NUTRITION_GARMIN_STATE = lib.mkIf cfg.garmin.enable "/var/lib/${cfg.stateDirectory}/garmin";
 
       serviceConfig = {
         Type = "simple";
